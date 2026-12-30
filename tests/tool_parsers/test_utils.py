@@ -773,3 +773,90 @@ class TestRenameReservedKwargs:
             "path": "x",
             "from": 1,
         }
+
+
+class TestTripleQuotedStrings:
+    @pytest.mark.parametrize(
+        "text, expected",
+        [
+            (
+                'run(code="""date = "2026-07-08" """)',
+                'run(code="""date = "2026-07-08" """)',
+            ),
+            (
+                "run(code='''month = 07; s = '08' ''')",
+                "run(code='''month = 07; s = '08' ''')",
+            ),
+            (
+                'run(code="""x = "07" """, month=08)',
+                'run(code="""x = "07" """, month=8)',
+            ),
+        ],
+    )
+    def test_normalize_leading_zero_ints_preserves_triple_quoted(self, text, expected):
+        assert normalize_leading_zero_ints(text) == expected
+
+    @pytest.mark.parametrize(
+        "text, broken",
+        [
+            ('write(text="""hello world""")', False),
+            ('write(text="""a"b""c""")', False),
+            ("write(text='''a'b''c''')", False),
+            ('write(text="""""")', False),
+            ('write(text="""unclosed', False),
+            ('write(text="""hello""" world)', True),
+            ('write(text="""hello"""', True),
+        ],
+    )
+    def test_contains_broken_string_literal_triple_quoted(self, text, broken):
+        assert contains_broken_string_literal(text) is broken
+
+    def test_make_valid_python_triple_quoted_embedded_brackets(self):
+        text = 'write(text="""a = "x]y" """)'
+        result = make_valid_python(text)
+        assert result is not None
+        completed, added = result
+        assert completed == text
+        assert added == ""
+        assert ast.parse(completed)
+
+    def test_make_valid_python_unclosed_triple_quoted(self):
+        result = make_valid_python('write(text="""a = "x]y" ok')
+        assert result is not None
+        completed, added = result
+        assert added == '""")'
+        assert ast.parse(completed)
+
+    def test_make_valid_python_unclosed_triple_quoted_trailing_quote(self):
+        # Closing `"""` right after an embedded `"` yields `""""`, which Python
+        # rejects as an unterminated string literal.
+        assert make_valid_python('write(text="""a = "x]y" ') is None
+
+    def test_make_valid_python_empty_triple_quoted(self):
+        text = 'write(text="""""")'
+        result = make_valid_python(text)
+        assert result == (text, "")
+
+    def test_escape_ctrl_chars_in_triple_quoted_with_embedded_quotes(self):
+        inner = 'a = "b\nc" '
+        text = f'[write(text="""{inner}""")]'
+        escaped = escape_ctrl_chars_in_strings(text)
+        assert _kwarg_constant(_first_call(escaped)) == inner
+
+    def test_rename_reserved_kwargs_ignores_triple_quoted(self):
+        text = '[write(code="""fn("x", from=1)""")]'
+        rewritten, changed = rename_reserved_kwargs(text)
+        assert not changed
+        assert rewritten == text
+
+    def test_escape_nested_quotes_ignores_triple_quoted(self):
+        text = '[write(text="""hello "world" """)]'
+        rewritten, changed = escape_nested_quotes_in_strings(text)
+        assert not changed
+        assert rewritten == text
+
+    def test_escape_nested_quotes_ignores_unclosed_triple_quoted(self):
+        text = '[write(text="""hello "world"'
+        rewritten, changed = escape_nested_quotes_in_strings(text)
+        assert not changed
+        assert rewritten == text

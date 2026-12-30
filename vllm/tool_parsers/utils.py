@@ -687,6 +687,16 @@ def handle_single_tool(call: ast.Call) -> ToolCall:
     )
 
 
+_STRING_DELIMS = frozenset({"'", '"', "'''", '"""'})
+
+
+def _quote_delimiter(text: str, index: int) -> str:
+    """Return the string delimiter starting at `index`."""
+    char = text[index]
+    triple = char * 3
+    return triple if text.startswith(triple, index) else char
+
+
 def escape_ctrl_chars_in_strings(text: str) -> str:
     """Escape literal control chars inside string literals of pythonic text.
 
@@ -709,16 +719,21 @@ def escape_ctrl_chars_in_strings(text: str) -> str:
         char = text[index]
         if quote is None:
             if char in {"'", '"'}:
-                quote = char
+                quote = _quote_delimiter(text, index)
+                out.append(quote)
+                index += len(quote)
+                continue
             out.append(char)
         elif char == "\\" and index + 1 < length:
             out.append(char)
             out.append(text[index + 1])
             index += 2
             continue
-        elif char == quote:
+        elif text.startswith(quote, index):
+            out.append(quote)
+            index += len(quote)
             quote = None
-            out.append(char)
+            continue
         elif char == "\n":
             out.append("\\n")
         elif char == "\r":
@@ -757,20 +772,24 @@ def rename_reserved_kwargs(text: str) -> tuple[str, bool]:
     while index < length:
         char = text[index]
         if quote is not None:
-            out.append(char)
             if char == "\\" and index + 1 < length:
+                out.append(char)
                 out.append(text[index + 1])
                 index += 2
                 continue
-            if char == quote:
+            if text.startswith(quote, index):
+                out.append(quote)
+                index += len(quote)
                 quote = None
+                continue
+            out.append(char)
             index += 1
             continue
         if char in {"'", '"'}:
-            quote = char
-            out.append(char)
+            quote = _quote_delimiter(text, index)
+            out.append(quote)
             last_sig = char
-            index += 1
+            index += len(quote)
             continue
         if char.isalpha() or char == "_":
             end = index
@@ -837,19 +856,23 @@ def normalize_leading_zero_ints(text: str) -> str:
     while index < length:
         char = text[index]
         if quote is not None:
-            out.append(char)
             if char == "\\" and index + 1 < length:
+                out.append(char)
                 out.append(text[index + 1])
                 index += 2
                 continue
-            if char == quote:
+            if text.startswith(quote, index):
+                out.append(quote)
+                index += len(quote)
                 quote = None
+                continue
+            out.append(char)
             index += 1
             continue
         if char in {"'", '"'}:
-            quote = char
-            out.append(char)
-            index += 1
+            quote = _quote_delimiter(text, index)
+            out.append(quote)
+            index += len(quote)
             continue
         if char.isalpha() or char == "_":
             end = index
@@ -934,6 +957,21 @@ def escape_nested_quotes_in_strings(text: str) -> tuple[str, bool]:
             prefix.append(char)
             index += 1
             continue
+        quote = _quote_delimiter(text, index)
+        if len(quote) == 3:
+            j = index + 3
+            while j < len(text):
+                if text[j] == "\\":
+                    j += 2
+                    continue
+                if text.startswith(quote, j):
+                    prefix.append(text[index : j + 3])
+                    index = j + 3
+                    break
+                j += 1
+            else:
+                return text, False
+            continue
         quotes = unescaped_quotes(index + 1, char)
         if not quotes:
             return text, False
@@ -986,24 +1024,25 @@ def contains_broken_string_literal(text: str) -> bool:
         if char not in {"'", '"'}:
             index += 1
             continue
-        j = index + 1
+        quote = _quote_delimiter(text, index)
+        j = index + len(quote)
         close = -1
         while j < len(text):
             if text[j] == "\\":
                 j += 2
                 continue
-            if text[j] == char:
+            if text.startswith(quote, j):
                 close = j
                 break
             j += 1
         if close == -1:
             return False
-        k = close + 1
+        k = close + len(quote)
         while k < len(text) and text[k].isspace():
             k += 1
         if k >= len(text) or text[k] not in _QUOTE_FOLLOWERS:
             return True
-        index = close + 1
+        index = close + len(quote)
     return False
 
 
@@ -1041,14 +1080,20 @@ def make_valid_python(text: str) -> tuple[str, str] | None:
 
     """
     bracket_stack: list[str] = []
-    for index, char in enumerate(text):
-        # Inside a string literal only an unescaped matching quote is
+    index = 0
+    while index < len(text):
+        char = text[index]
+        # Inside a string literal only an unescaped matching delimiter is
         # significant; brackets are literal text. Without this guard a bracket
         # in a string argument (e.g. `cmd='grep -F "]"'`) corrupts the bracket
         # stack and the whole tool call is rejected as mismatched.
-        if bracket_stack and bracket_stack[-1] in {"'", '"'}:
-            if char == bracket_stack[-1] and not _is_escaped(text, index):
+        if bracket_stack and bracket_stack[-1] in _STRING_DELIMS:
+            delim = bracket_stack[-1]
+            if text.startswith(delim, index) and not _is_escaped(text, index):
                 bracket_stack.pop()
+                index += len(delim)
+                continue
+            index += 1
             continue
         if char in {"[", "(", "{"}:
             bracket_stack.append(char)
@@ -1062,7 +1107,11 @@ def make_valid_python(text: str) -> tuple[str, str] | None:
             if not bracket_stack or bracket_stack.pop() != "{":
                 raise UnexpectedAstError("Mismatched curly braces")
         elif char in {"'", '"'}:
-            bracket_stack.append(char)
+            quote = _quote_delimiter(text, index)
+            bracket_stack.append(quote)
+            index += len(quote)
+            continue
+        index += 1
 
     text = text.rstrip()
     if text.endswith("=") or text.endswith(":"):
@@ -1089,10 +1138,10 @@ def make_valid_python(text: str) -> tuple[str, str] | None:
     ):
         return None
 
-    _CLOSING = {"[": "]", "(": ")", "{": "}", "'": "'", '"': '"'}
+    _CLOSING = {"[": "]", "(": ")", "{": "}"}
     added_text = ""
     for char in reversed(bracket_stack):
-        added_text += _CLOSING[char]
+        added_text += _CLOSING.get(char, char)
 
     candidate = text + added_text
 
