@@ -268,6 +268,20 @@ TEST_CASES = [
         CONTENT_TEXT,
         id="mixed_content_nonstreaming_with_eos_gigachat31",
     ),
+    pytest.param(
+        False,
+        f"{TOOL_HEADER_GIGACHAT3}{SIMPLE_FUNCTION_JSON}",
+        [SIMPLE_FUNCTION_CALL],
+        None,
+        id="simple_nonstreaming_without_msg_sep_gigachat3",
+    ),
+    pytest.param(
+        False,
+        f"{CONTENT_TEXT}{TOOL_HEADER_GIGACHAT3}{SIMPLE_FUNCTION_JSON}",
+        [SIMPLE_FUNCTION_CALL],
+        CONTENT_TEXT,
+        id="mixed_content_nonstreaming_without_msg_sep_gigachat3",
+    ),
 ]
 
 

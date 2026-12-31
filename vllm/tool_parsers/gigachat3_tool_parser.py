@@ -28,7 +28,7 @@ REGEX_FUNCTION_CALL = re.compile(
 )
 
 REGEX_CONTENT_PATTERN = re.compile(
-    r"^(.*?)(?:<\|message_sep\|>|<\|function_call\|>)",
+    r"^(.*?)(?:<\|message_sep\|>|function call<\|role_sep\|>\n|<\|function_call\|>)",
     re.DOTALL,
 )
 
